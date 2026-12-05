@@ -198,7 +198,7 @@ async def run_scheduler_benchmark() -> dict[str, Any]:
     metrics = await asyncio.to_thread(run_comparative_benchmark)
     return {
         "cluster_spec": {"node-a": 4, "node-b": 2},
-        "workload_count": 11,
+        "workload_count": 14,
         "results": metrics,
     }
 

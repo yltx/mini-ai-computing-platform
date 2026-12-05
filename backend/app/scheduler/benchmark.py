@@ -33,19 +33,23 @@ class PolicyBenchmarkMetrics:
 
 
 DEFAULT_MIXED_TRACE: tuple[WorkloadItem, ...] = (
-    # Phase 1: 2-GPU arrives before 4-GPU (tests Best-Fit fragmentation avoidance vs First-Fit)
-    WorkloadItem(0.0, "infer-vlm-2gpu", 2, 25.0, TaskPriority.NORMAL, WorkloadType.INFERENCE),
-    WorkloadItem(1.0, "train-dit-4gpu-A", 4, 20.0, TaskPriority.NORMAL, WorkloadType.TRAINING),
-    # Phase 2: 4-GPU training job followed by short 1-GPU stream (tests HoL vs anti-starvation)
-    WorkloadItem(5.0, "train-dit-4gpu-B", 4, 25.0, TaskPriority.NORMAL, WorkloadType.TRAINING),
-    WorkloadItem(6.0, "agent-eval-1", 1, 12.0, TaskPriority.NORMAL, WorkloadType.AGENT_EVAL),
-    WorkloadItem(8.0, "agent-eval-2", 1, 12.0, TaskPriority.NORMAL, WorkloadType.AGENT_EVAL),
-    WorkloadItem(18.0, "agent-eval-3", 1, 14.0, TaskPriority.NORMAL, WorkloadType.AGENT_EVAL),
-    WorkloadItem(20.0, "agent-eval-4", 1, 14.0, TaskPriority.NORMAL, WorkloadType.AGENT_EVAL),
-    WorkloadItem(22.0, "agent-eval-5", 1, 14.0, TaskPriority.NORMAL, WorkloadType.AGENT_EVAL),
-    WorkloadItem(26.0, "agent-eval-6", 1, 14.0, TaskPriority.NORMAL, WorkloadType.AGENT_EVAL),
-    WorkloadItem(30.0, "agent-eval-7", 1, 12.0, TaskPriority.NORMAL, WorkloadType.AGENT_EVAL),
-    WorkloadItem(34.0, "agent-eval-8", 1, 12.0, TaskPriority.NORMAL, WorkloadType.AGENT_EVAL),
+    # Initial staggered cluster load: long 2-GPU VLM service + four staggered 1-GPU jobs
+    WorkloadItem(0.0, "seed-vlm-2gpu", 2, 32.0, TaskPriority.NORMAL, WorkloadType.INFERENCE),
+    WorkloadItem(0.0, "seed-a0-1gpu", 1, 8.0, TaskPriority.NORMAL, WorkloadType.INFERENCE),
+    WorkloadItem(0.0, "seed-a1-1gpu", 1, 12.0, TaskPriority.NORMAL, WorkloadType.INFERENCE),
+    WorkloadItem(0.0, "seed-a2-1gpu", 1, 16.0, TaskPriority.NORMAL, WorkloadType.INFERENCE),
+    WorkloadItem(0.0, "seed-a3-1gpu", 1, 20.0, TaskPriority.NORMAL, WorkloadType.INFERENCE),
+    # 4-GPU distributed training job arrives while cluster is full
+    WorkloadItem(2.0, "train-dit-4gpu", 4, 20.0, TaskPriority.NORMAL, WorkloadType.TRAINING),
+    # Continuous stream of short 1-GPU agent-eval tasks (HoL in FIFO vs starvation in Best-Fit)
+    WorkloadItem(7.0, "agent-eval-1", 1, 10.0, TaskPriority.NORMAL, WorkloadType.AGENT_EVAL),
+    WorkloadItem(10.0, "agent-eval-2", 1, 10.0, TaskPriority.NORMAL, WorkloadType.AGENT_EVAL),
+    WorkloadItem(13.0, "agent-eval-3", 1, 10.0, TaskPriority.NORMAL, WorkloadType.AGENT_EVAL),
+    WorkloadItem(16.0, "agent-eval-4", 1, 10.0, TaskPriority.NORMAL, WorkloadType.AGENT_EVAL),
+    WorkloadItem(19.0, "agent-eval-5", 1, 10.0, TaskPriority.NORMAL, WorkloadType.AGENT_EVAL),
+    WorkloadItem(22.0, "agent-eval-6", 1, 10.0, TaskPriority.NORMAL, WorkloadType.AGENT_EVAL),
+    WorkloadItem(25.0, "agent-eval-7", 1, 10.0, TaskPriority.NORMAL, WorkloadType.AGENT_EVAL),
+    WorkloadItem(28.0, "agent-eval-8", 1, 10.0, TaskPriority.NORMAL, WorkloadType.AGENT_EVAL),
 )
 
 
@@ -105,15 +109,28 @@ def simulate_policy(
 
         tasks = engine.list_tasks()
         waits = [
-            max(0.0, (t.started_at or current_time) - t.created_at)
+            max(
+                0.0,
+                (t.started_at if t.started_at is not None else current_time) - t.created_at,
+            )
             for t in tasks
         ]
         large_waits = [
-            max(0.0, (t.started_at or current_time) - t.created_at)
+            max(
+                0.0,
+                (t.started_at if t.started_at is not None else current_time) - t.created_at,
+            )
             for t in tasks
             if t.gpu_count >= 4
         ]
-        makespan = max((t.finished_at or current_time) for t in tasks) if tasks else 1.0
+        makespan = (
+            max(
+                (t.finished_at if t.finished_at is not None else current_time)
+                for t in tasks
+            )
+            if tasks
+            else 1.0
+        )
         utilization = (
             (gpu_busy_seconds / (makespan * total_cluster_gpus)) * 100.0
             if makespan > 0
