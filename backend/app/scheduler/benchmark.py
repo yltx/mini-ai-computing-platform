@@ -75,39 +75,42 @@ def simulate_policy(
         )
         db = DatabaseManager(db_path)
         db.initialize(DEFAULT_NODES)
-        engine = SchedulerEngine(db=db, config=cfg, clock=virtual_clock)
+        try:
+            engine = SchedulerEngine(db=db, config=cfg, clock=virtual_clock)
 
-        pending_arrivals = list(sorted(trace, key=lambda w: w.arrival_sec))
-        submitted_total = 0
-        total_cluster_gpus = sum(gpus for _, gpus, _ in DEFAULT_NODES)
-        gpu_busy_seconds = sum(w.gpu_count * w.duration_sec for w in trace)
+            pending_arrivals = list(sorted(trace, key=lambda w: w.arrival_sec))
+            submitted_total = 0
+            total_cluster_gpus = sum(gpus for _, gpus, _ in DEFAULT_NODES)
+            gpu_busy_seconds = sum(w.gpu_count * w.duration_sec for w in trace)
 
-        # Discrete-event stepping at 1.0s resolution up to max horizon
-        for step in range(0, 500):
-            current_time = float(step)
+            # Discrete-event stepping at 1.0s resolution up to max horizon
+            for step in range(0, 500):
+                current_time = float(step)
 
-            while pending_arrivals and pending_arrivals[0].arrival_sec <= current_time:
-                item = pending_arrivals.pop(0)
-                engine.submit_task(
-                    name=item.name,
-                    gpu_count=item.gpu_count,
-                    priority=item.priority,
-                    workload_type=item.workload_type,
-                    auto_complete_sec=item.duration_sec,
-                )
-                submitted_total += 1
+                while pending_arrivals and pending_arrivals[0].arrival_sec <= current_time:
+                    item = pending_arrivals.pop(0)
+                    engine.submit_task(
+                        name=item.name,
+                        gpu_count=item.gpu_count,
+                        priority=item.priority,
+                        workload_type=item.workload_type,
+                        auto_complete_sec=item.duration_sec,
+                    )
+                    submitted_total += 1
 
-            engine.tick_background()
+                engine.tick_background()
+
+                tasks = engine.list_tasks()
+                if (
+                    not pending_arrivals
+                    and len(tasks) == submitted_total
+                    and all(t.status.is_terminal for t in tasks)
+                ):
+                    break
 
             tasks = engine.list_tasks()
-            if (
-                not pending_arrivals
-                and len(tasks) == submitted_total
-                and all(t.status.is_terminal for t in tasks)
-            ):
-                break
-
-        tasks = engine.list_tasks()
+        finally:
+            db.close()
         waits = [
             max(
                 0.0,

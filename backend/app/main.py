@@ -54,6 +54,7 @@ def create_app(config: PlatformConfig | None = None) -> FastAPI:
                 with suppress(asyncio.CancelledError):
                     await worker_task
             unsubscribe()
+            db.close()
 
     application = FastAPI(
         title="Mini AI Computing Platform",
