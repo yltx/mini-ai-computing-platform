@@ -1,0 +1,16 @@
+services:
+  mini-aicp:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "8000:8000"
+    environment:
+      AICP_DB_PATH: /data/platform.db
+      AICP_SCHEDULER_POLICY: best_fit_aging
+    volumes:
+      - aicp_sqlite_data:/data
+    restart: unless-stopped
+
+volumes:
+  aicp_sqlite_data:
