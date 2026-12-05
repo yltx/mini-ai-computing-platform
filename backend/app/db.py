@@ -89,6 +89,9 @@ class DatabaseManager:
     def __init__(self, db_path: Path) -> None:
         self.db_path = db_path
         self._write_lock = threading.RLock()
+        self._pool_lock = threading.Lock()
+        self._local = threading.local()
+        self._open_conns: list[sqlite3.Connection] = []
 
     def _connect(self) -> sqlite3.Connection:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
@@ -100,7 +103,17 @@ class DatabaseManager:
         )
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys = ON")
+        conn.execute("PRAGMA synchronous = NORMAL")
         conn.execute("PRAGMA busy_timeout = 10000")
+        return conn
+
+    def _get_thread_conn(self) -> sqlite3.Connection:
+        conn: sqlite3.Connection | None = getattr(self._local, "conn", None)
+        if conn is None:
+            conn = self._connect()
+            self._local.conn = conn
+            with self._pool_lock:
+                self._open_conns.append(conn)
         return conn
 
     def initialize(self, initial_nodes: tuple[tuple[str, int, str], ...]) -> None:
@@ -152,25 +165,26 @@ class DatabaseManager:
             finally:
                 conn.close()
 
+    def close(self) -> None:
+        with self._write_lock, self._pool_lock:
+            for conn in self._open_conns:
+                conn.close()
+            self._open_conns.clear()
+            if hasattr(self._local, "conn"):
+                delattr(self._local, "conn")
+
     @contextmanager
     def read_conn(self) -> Iterator[sqlite3.Connection]:
-        conn = self._connect()
-        try:
-            yield conn
-        finally:
-            conn.close()
+        yield self._get_thread_conn()
 
     @contextmanager
     def write_tx(self) -> Iterator[sqlite3.Connection]:
         with self._write_lock:
-            conn = self._connect()
+            conn = self._get_thread_conn()
+            conn.execute("BEGIN IMMEDIATE")
             try:
-                conn.execute("BEGIN IMMEDIATE")
-                try:
-                    yield conn
-                    conn.execute("COMMIT")
-                except BaseException:
-                    conn.execute("ROLLBACK")
-                    raise
-            finally:
-                conn.close()
+                yield conn
+                conn.execute("COMMIT")
+            except BaseException:
+                conn.execute("ROLLBACK")
+                raise

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Iterator
 from pathlib import Path
 
 import pytest
@@ -36,7 +36,7 @@ def clock() -> ManualClock:
 @pytest.fixture()
 def engine_factory(
     tmp_path: Path, clock: ManualClock
-) -> Callable[[str], SchedulerEngine]:
+) -> Iterator[Callable[[str], SchedulerEngine]]:
     db_path = tmp_path / "cluster_test.db"
     db = DatabaseManager(db_path)
     db.initialize(DEFAULT_NODES)
@@ -53,7 +53,10 @@ def engine_factory(
         )
         return SchedulerEngine(db=db, config=cfg, clock=clock)
 
-    return _make
+    try:
+        yield _make
+    finally:
+        db.close()
 
 
 @pytest.fixture()

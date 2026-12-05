@@ -23,7 +23,7 @@
 
 ## 3. 遇到的不合理方案或代码缺陷，以及发现与处理过程
 
-在开发与自检过程中，共拦截并修正了 **3 处典型的不合理方案与代码细节缺陷**：
+在开发与端到端实测过程中，共拦截并修正了 **4 处典型的工程方案与实现细节缺陷**：
 
 ### 案例一：用节点整数计数器加减法管理 GPU 余量 vs 物理卡槽归属模型（设计阶段拦截）
 - **问题现象**：最直观的初版方案是在 `nodes` 表中维护一个 `free_gpus: int` 字段，分配时执行 `free_gpus -= gpu_count`，完成或取消时执行 `free_gpus += gpu_count`。
@@ -39,6 +39,11 @@
 - **问题现象**：带有 SSE 实时推送或定时轮询的控制台页面，如果每次收到新集群快照都对整个页面根容器执行全量模板覆盖渲染，会导致用户正在输入一半的任务名称、GPU 数量下拉选择或搜索框焦点被强制清空复位。
 - **处理方式**：沿用桌面客户端分层架构经验，在 `DashboardView` 中严格隔离静态交互外壳（`mountShell` 仅挂载一次表单与搜索控件，并使用单一 `AbortController` 委托事件防止重复绑定）与动态数据投影区域（仅增量更新 KPI 卡片、节点卡槽拓扑与任务表格行），同时在 `PlatformModel` 中引入单调递增的 `cluster_revision` 版本栅栏，丢弃乱序到达的过期 HTTP 响应。
 
+### 案例四：SQLite `PRAGMA synchronous` 连接级作用域与短连接句柄开销（无头浏览器 E2E 实测拦截）
+- **问题现象**：使用无头浏览器（Headless Edge + CDP）点击页面“策略对比评测”按钮实测时，发现离散事件评测弹窗等待了约 `3.1s` 才返回结果。
+- **根因定位**：初版 `DatabaseManager` 仅在 `initialize()` 初始化连接中执行了 `PRAGMA synchronous = NORMAL`，而每次读写调用都新建并关闭 `sqlite3.Connection`。由于 SQLite 的 `journal_mode=WAL` 持久化在库头、但 `synchronous` 属于**单连接级（Per-Connection）**配置，后续短连接全部回退到 `FULL` 硬件刷盘模式，且在 Windows NTFS 上频繁创建/销毁文件句柄与重建 `.db-wal` 映射带来显著延迟。
+- **修正方案**：将 `PRAGMA synchronous = NORMAL` 下沉至 `_connect()` 连接工厂，并引入基于 `threading.local()` 的线程级连接复用与统一 `close()` 回收机制。基准评测耗时由 `3.14s` 降至 **`0.176s`**（提速约 18 倍），全量 `pytest` 套件耗时由 `13.15s` 降至 **`0.82s`**。
+
 ---
 
 ## 4. 如何确保项目的核心功能正确？
@@ -53,5 +58,5 @@
    - `test_scheduling_policies.py`：验证 Best-Fit 防碎片能力、25 秒老化后目标节点预留防饥饿机制，以及三策略对比评测指标。
 3. **前端类型与领域单测验证（`tsc --noEmit` + `vitest` + `vite build`）**：
    - 开启 TypeScript `strict` / `noImplicitAny` 全量零错误编译；通过 Vitest 验证客户端 `cluster_revision` 防过期污染、筛选投影、API 错误码解析与 HTML 转义防注入。
-4. **真实进程启动与端到端 HTTP/SSE 联调验收**：
-   - 实际拉起 Uvicorn 服务托管静态前端与后端 API，通过真实 HTTP 请求完整走通提交、排队、释放重调度、异常拦截与健康监控探针。
+4. **真实进程启动与无头浏览器（Headless Edge + CDP）端到端验收**：
+   - 实际拉起 Uvicorn 服务托管静态前端与后端 API，通过真实浏览器 DOM 渲染、SSE 事件流监听、表单提交异常拦截、点击完成唤醒排队任务、事件时间线抽屉及多策略对比弹窗截图完成全链路实测。
