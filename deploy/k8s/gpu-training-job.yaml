@@ -1,0 +1,64 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: aicp-task-0001-dit-pretrain
+  namespace: ai-workloads
+  labels:
+    app.kubernetes.io/managed-by: mini-aicp
+    aicp.io/task-id: task-0001
+    aicp.io/workload-type: training
+    aicp.io/priority: normal
+spec:
+  parallelism: 1
+  completions: 1
+  backoffLimit: 1
+  activeDeadlineSeconds: 86400
+  ttlSecondsAfterFinished: 3600
+  template:
+    metadata:
+      labels:
+        aicp.io/task-id: task-0001
+        aicp.io/workload-type: training
+    spec:
+      restartPolicy: Never
+      # 容忍 GPU 计算节点专用污点，防止常规 CPU Pod 挤占 GPU 宿主机资源
+      tolerations:
+        - key: "nvidia.com/gpu"
+          operator: "Exists"
+          effect: "NoSchedule"
+      # 可选：约束 GPU 卡型（对应平台节点元数据中的 gpu_model）
+      nodeSelector:
+        nvidia.com/gpu.present: "true"
+        nvidia.com/gpu.product: "NVIDIA-A100-SXM4-80GB"
+      containers:
+        - name: trainer
+          image: nvcr.io/nvidia/pytorch:24.08-py3
+          command:
+            - torchrun
+            - --standalone
+            - --nproc_per_node=4
+            - train_video_dit.py
+          env:
+            - name: AICP_TASK_ID
+              value: "task-0001"
+            - name: NCCL_DEBUG
+              value: "INFO"
+          # K8s 扩展资源约束：nvidia.com/gpu 必须为正整数，且 requests 与 limits 必须相等
+          resources:
+            requests:
+              cpu: "16"
+              memory: "64Gi"
+              nvidia.com/gpu: "4"
+            limits:
+              cpu: "32"
+              memory: "128Gi"
+              nvidia.com/gpu: "4"
+          volumeMounts:
+            # PyTorch 多卡 NCCL 与 DataLoader 依赖充足的共享内存 (/dev/shm 默认仅 64MB)
+            - name: dshm
+              mountPath: /dev/shm
+      volumes:
+        - name: dshm
+          emptyDir:
+            medium: Memory
+            sizeLimit: 16Gi
